@@ -1,10 +1,7 @@
-const $ = s => document.querySelector(s);
-const TIPOS = ["Breakfast", "Lunch", "Dinner", "Snack"];
-let S = {
-    meals: [], foods: [], goals: { kcal: 2000, p: 120, c: 230, f: 65 },
-    bmi: { weight: "", height: "" },
-    planning: { weight: "", height: "", age: "", sex: "", activity: "", goal: "", result: null }
-};
+const $ = selector => document.querySelector(selector);
+
+const STORAGE_KEY = "diario-v1";
+const MEAL_TYPES = ["Breakfast", "Lunch", "Dinner", "Snack"];
 const ACTIVITY_LEVELS = {
     sedentary: 1.2,
     light: 1.375,
@@ -17,152 +14,528 @@ const PLANNING_GOALS = {
     maintain: { adjustment: 0, macros: [25, 30, 45] },
     lose: { adjustment: -500, macros: [30, 30, 40] }
 };
-function load() {
+
+let state = {
+    meals: [],
+    foods: [],
+    goals: { kcal: 2000, p: 120, c: 230, f: 65 },
+    bmi: { weight: "", height: "" },
+    planning: {
+        weight: "",
+        height: "",
+        age: "",
+        sex: "",
+        activity: "",
+        goal: "",
+        result: null
+    }
+};
+
+let selectedDate = toISODate(new Date());
+let editingMealId = null;
+
+function loadState() {
     try {
-        const r = localStorage.getItem("diario-v1");
-        if (r) S = Object.assign(S, JSON.parse(r));
-        S.bmi = Object.assign({ weight: "", height: "" }, S.bmi || {});
-        S.planning = Object.assign(
-            { weight: "", height: "", age: "", sex: "", activity: "", goal: "", result: null },
-            S.planning || {}
-        );
-    } catch (e) { }
-}
-function save() { try { localStorage.setItem("diario-v1", JSON.stringify(S)) } catch (e) { } }
-const iso = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 6e4); return z.toISOString().slice(0, 10) };
-let fecha = iso(new Date()), editId = null;
-const kcal = m => m.p * 4 + m.c * 4 + m.f * 9;
-// valores de una comida (por la cantidad en gramos)
-const k100 = m => m.k100 > 0 ? m.k100 : m.p100 * 4 + m.c100 * 4 + m.f100 * 9;
-const val = m => { const k = m.g / 100; return { p: m.p100 * k, c: m.c100 * k, f: m.f100 * k, k: k100(m) * k } };
-function totals(day) { return S.meals.filter(m => m.fecha === day).reduce((a, m) => { const v = val(m); a.p += v.p; a.c += v.c; a.f += v.f; a.k += v.k; return a }, { p: 0, c: 0, f: 0, k: 0 }) }
-const r = n => Math.round(n);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+        const savedState = localStorage.getItem(STORAGE_KEY);
+        if (savedState) {
+            state = Object.assign(state, JSON.parse(savedState));
+        }
 
-function bar(label, v, goal, color, unit) {
-    const pct = goal ? Math.min(100, v / goal * 100) : 0;
-    return `<div class="row"><span>${label}</span><span>${r(v)} / ${goal} ${unit}</span></div><div class="bar"><i style="width:${pct}%;background:${color}"></i></div>`
+        state.bmi = Object.assign({ weight: "", height: "" }, state.bmi || {});
+        state.planning = Object.assign({
+            weight: "",
+            height: "",
+            age: "",
+            sex: "",
+            activity: "",
+            goal: "",
+            result: null
+        }, state.planning || {});
+    } catch (error) {
+        console.error("Could not load saved food diary data.", error);
+    }
 }
 
-function renderResumen() {
-    const t = totals(fecha), g = S.goals;
-    $("#resumen").innerHTML = `<div class="row" style="align-items:baseline;margin-bottom:12px"><span class="big">${r(t.k)}</span><span class="mu">kcal of ${g.kcal}</span></div>` +
-        bar("Calories", t.k, g.kcal, "var(--ok)", "kcal") + bar("Protein", t.p, g.p, "var(--p)", "g") + bar("Carbs", t.c, g.c, "var(--c)", "g") + bar("Fat", t.f, g.f, "var(--f)", "g")
+function saveState() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (error) {
+        console.error("Could not save food diary data.", error);
+    }
 }
 
-function renderForm() {
-    const m = S.meals.find(x => x.id === editId) || { tipo: "Breakfast", nombre: "", g: 100, p100: 0, c100: 0, f100: 0 };
-    $("#ft").textContent = editId ? "Edit meal" : "Add meal";
-    $("#form").innerHTML = `<div class="g">
-<div><label for="tipo">Type</label><select id="tipo">${TIPOS.map(t => `<option${t === m.tipo ? " selected" : ""}>${t}</option>`).join("")}</select></div>
-<div><label for="g">Amount (g)</label><input id="g" type="number" min="1" step="any" value="${m.g}"></div>
-<div style="grid-column:1/-1"><label for="nombre">Food</label><input id="nombre" list="dl" autocomplete="off" placeholder="e.g. cooked rice" value="${esc(m.nombre)}"></div></div>
-<p class="tag">Values per 100 g</p>
-<div class="g g4"><div><label for="p100">Protein (g)</label><input id="p100" type="number" min="0" step="any" value="${m.p100}"></div>
-<div><label for="c100">Carbs (g)</label><input id="c100" type="number" min="0" step="any" value="${m.c100}"></div>
-<div><label for="f100">Fat (g)</label><input id="f100" type="number" min="0" step="any" value="${m.f100}"></div>
-<div><label for="k100">Calories (kcal)</label><input id="k100" type="number" min="0" step="any" value="${m.k100 || ""}"></div></div>
-<p style="margin:14px 0 0"><button class="btn" id="add">${editId ? "Save changes" : "Add meal"}</button> ${editId ? '<button class="btn s" id="cx">Cancel</button>' : ""}</p>`;
-    const upd = () => { $("#k100").placeholder = "auto: " + r(+$("#p100").value * 4 + +$("#c100").value * 4 + +$("#f100").value * 9) };
-    ["p100", "c100", "f100"].forEach(i => $("#" + i).oninput = upd); upd();
-    $("#nombre").oninput = e => {
-        const f = S.foods.find(x => x.nombre.toLowerCase() === e.target.value.trim().toLowerCase());
-        if (f) { $("#p100").value = f.p100; $("#c100").value = f.c100; $("#f100").value = f.f100; $("#k100").value = f.k100 || ""; upd() }
+function toISODate(date) {
+    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return localDate.toISOString().slice(0, 10);
+}
+
+function roundToInteger(value) {
+    return Math.round(value);
+}
+
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"]/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;"
+    })[character]);
+}
+
+function calculateCaloriesPer100g(food) {
+    if (food.k100 > 0) {
+        return food.k100;
+    }
+
+    return food.p100 * 4 + food.c100 * 4 + food.f100 * 9;
+}
+
+function calculateMealNutrition(meal) {
+    const servingMultiplier = meal.g / 100;
+
+    return {
+        p: meal.p100 * servingMultiplier,
+        c: meal.c100 * servingMultiplier,
+        f: meal.f100 * servingMultiplier,
+        k: calculateCaloriesPer100g(meal) * servingMultiplier
     };
-    $("#add").onclick = () => {
-        const nombre = $("#nombre").value.trim(), g = +$("#g").value;
-        if (!nombre || !(g > 0)) { $("#nombre").focus(); return }
-        const o = { tipo: $("#tipo").value, nombre, g, p100: +$("#p100").value || 0, c100: +$("#c100").value || 0, f100: +$("#f100").value || 0, k100: +$("#k100").value || 0 };
-        const i = S.foods.findIndex(x => x.nombre.toLowerCase() === nombre.toLowerCase());
-        const fd = { nombre, p100: o.p100, c100: o.c100, f100: o.f100, k100: o.k100 }; if (i >= 0) S.foods[i] = fd; else S.foods.push(fd);
-        if (editId) { Object.assign(S.meals.find(x => x.id === editId), o); editId = null }
-        else S.meals.push({ id: Date.now(), fecha, ...o });
-        save(); renderAll()
+}
+
+function calculateDailyTotals(date) {
+    const mealsForDate = state.meals.filter(meal => meal.fecha === date);
+
+    return mealsForDate.reduce((totals, meal) => {
+        const nutrition = calculateMealNutrition(meal);
+        totals.p += nutrition.p;
+        totals.c += nutrition.c;
+        totals.f += nutrition.f;
+        totals.k += nutrition.k;
+        return totals;
+    }, { p: 0, c: 0, f: 0, k: 0 });
+}
+
+function createProgressBar(label, value, goal, color, unit) {
+    const percentage = goal ? Math.min(100, value / goal * 100) : 0;
+
+    return `<div class="row"><span>${label}</span><span>${roundToInteger(value)} / ${goal} ${unit}</span></div>` +
+        `<div class="bar"><i style="width:${percentage}%;background:${color}"></i></div>`;
+}
+
+function renderDailySummary() {
+    const totals = calculateDailyTotals(selectedDate);
+    const goals = state.goals;
+    const calorieSummary = `<div class="row" style="align-items:baseline;margin-bottom:12px">` +
+        `<span class="big">${roundToInteger(totals.k)}</span>` +
+        `<span class="mu">kcal of ${goals.kcal}</span></div>`;
+    const nutritionBars =
+        createProgressBar("Calories", totals.k, goals.kcal, "var(--ok)", "kcal") +
+        createProgressBar("Protein", totals.p, goals.p, "var(--p)", "g") +
+        createProgressBar("Carbs", totals.c, goals.c, "var(--c)", "g") +
+        createProgressBar("Fat", totals.f, goals.f, "var(--f)", "g");
+
+    $("#resumen").innerHTML = calorieSummary + nutritionBars;
+}
+
+function renderMealForm() {
+    const mealBeingEdited = state.meals.find(meal => meal.id === editingMealId);
+    const meal = mealBeingEdited || {
+        tipo: "Breakfast",
+        nombre: "",
+        g: 100,
+        p100: 0,
+        c100: 0,
+        f100: 0
     };
-    if ($("#cx")) $("#cx").onclick = () => { editId = null; renderAll() };
-}
 
-function renderLista() {
-    const ms = S.meals.filter(m => m.fecha === fecha);
-    if (!ms.length) { $("#lista").innerHTML = '<p class="empty">No meals logged for this day yet. Add the first one above.</p>'; return }
-    $("#lista").innerHTML = TIPOS.filter(t => ms.some(m => m.tipo === t)).map(t => `<p class="tag"><b>${t}</b></p>` +
-        ms.filter(m => m.tipo === t).map(m => {
-            const v = val(m); return `<div class="meal"><div><b>${esc(m.nombre)}</b> <small>${m.g} g</small><br><small>${r(v.k)} kcal · P ${v.p.toFixed(1)} · C ${v.c.toFixed(1)} · F ${v.f.toFixed(1)}</small></div>
- <div><button class="ib" data-e="${m.id}" aria-label="Edit">Edit</button><button class="ib" data-d="${m.id}" aria-label="Delete">Delete</button></div></div>`
-        }).join("")).join("");
-    $("#lista").querySelectorAll("[data-e]").forEach(b => b.onclick = () => { editId = +b.dataset.e; renderForm(); $("#form").scrollIntoView({ behavior: "smooth" }) });
-    $("#lista").querySelectorAll("[data-d]").forEach(b => b.onclick = () => { if (confirm("Delete this meal?")) { S.meals = S.meals.filter(m => m.id !== +b.dataset.d); save(); renderAll() } })
-}
+    $("#ft").textContent = editingMealId ? "Edit meal" : "Add meal";
+    $("#form").innerHTML = `
+        <div class="g">
+            <div>
+                <label for="tipo">Type</label>
+                <select id="tipo">${MEAL_TYPES.map(type =>
+        `<option${type === meal.tipo ? " selected" : ""}>${type}</option>`
+    ).join("")}</select>
+            </div>
+            <div>
+                <label for="g">Amount (g)</label>
+                <input id="g" type="number" min="1" step="any" value="${meal.g}">
+            </div>
+            <div style="grid-column:1/-1">
+                <label for="nombre">Food</label>
+                <input id="nombre" list="dl" autocomplete="off" placeholder="e.g. cooked rice" value="${escapeHtml(meal.nombre)}">
+            </div>
+        </div>
+        <p class="tag">Values per 100 g</p>
+        <div class="g g4">
+            <div>
+                <label for="p100">Protein (g)</label>
+                <input id="p100" type="number" min="0" step="any" value="${meal.p100}">
+            </div>
+            <div>
+                <label for="c100">Carbs (g)</label>
+                <input id="c100" type="number" min="0" step="any" value="${meal.c100}">
+            </div>
+            <div>
+                <label for="f100">Fat (g)</label>
+                <input id="f100" type="number" min="0" step="any" value="${meal.f100}">
+            </div>
+            <div>
+                <label for="k100">Calories (kcal)</label>
+                <input id="k100" type="number" min="0" step="any" value="${meal.k100 || ""}">
+            </div>
+        </div>
+        <p style="margin:14px 0 0">
+            <button class="btn" id="add">${editingMealId ? "Save changes" : "Add meal"}</button>
+            ${editingMealId ? '<button class="btn s" id="cx">Cancel</button>' : ""}
+        </p>`;
 
-function renderSemana() {
-    const base = new Date(fecha + "T12:00:00"), days = [];
-    for (let i = 6; i >= 0; i--) { const d = new Date(base); d.setDate(d.getDate() - i); days.push(d) }
-    const ds = days.map(d => ({ d, t: totals(iso(d)) })), goal = S.goals.kcal;
-    const max = Math.max(goal, ...ds.map(x => x.t.k), 1), W = 560, H = 220, bw = 48, gap = (W - bw * 7) / 8, L = ["S", "M", "T", "W", "T", "F", "S"];
-    let svg = `<svg viewBox="0 0 ${W} ${H + 28}" role="img" aria-label="Calories for the last 7 days">`;
-    const gy = H - goal / max * H;
-    svg += `<line x1="0" x2="${W}" y1="${gy}" y2="${gy}" stroke="var(--mu)" stroke-dasharray="4 4"/><text x="${W}" y="${gy - 4}" text-anchor="end" font-size="11" fill="var(--mu)">goal ${goal}</text>`;
-    ds.forEach((x, i) => {
-        const h = x.t.k / max * H, xx = gap + i * (bw + gap);
-        svg += `<rect x="${xx}" y="${H - h}" width="${bw}" height="${h}" rx="5" fill="${x.t.k > goal * 1.1 ? "var(--f)" : "var(--ok)"}"/>` +
-            (x.t.k ? `<text x="${xx + bw / 2}" y="${H - h - 5}" text-anchor="middle" font-size="12" fill="var(--tx)">${r(x.t.k)}</text>` : "") +
-            `<text x="${xx + bw / 2}" y="${H + 18}" text-anchor="middle" font-size="12" fill="var(--mu)">${L[x.d.getDay()]} ${x.d.getDate()}</text>`
+    const updateAutomaticCalories = () => {
+        const protein = Number($("#p100").value);
+        const carbohydrates = Number($("#c100").value);
+        const fat = Number($("#f100").value);
+        $("#k100").placeholder = "auto: " + roundToInteger(protein * 4 + carbohydrates * 4 + fat * 9);
+    };
+
+    ["p100", "c100", "f100"].forEach(inputId => {
+        $("#" + inputId).oninput = updateAutomaticCalories;
     });
-    $("#chCal").innerHTML = svg + "</svg>";
-    const reg = ds.filter(x => x.t.k > 0), n = reg.length || 1, av = k => reg.reduce((a, x) => a + x.t[k], 0) / n;
-    $("#prom").textContent = reg.length ? `Average over ${reg.length} day(s) with entries: ${r(av("k"))} kcal per day.` : "No entries in these 7 days.";
-    const pk = av("p") * 4, ck = av("c") * 4, fk = av("f") * 9, tot = pk + ck + fk;
-    if (!tot) { $("#chMac").innerHTML = '<p class="empty">No data yet.</p>'; return }
-    const parts = [["Protein", pk, "var(--p)", av("p")], ["Carbs", ck, "var(--c)", av("c")], ["Fat", fk, "var(--f)", av("f")]];
-    $("#chMac").innerHTML = `<div style="display:flex;height:22px;border-radius:99px;overflow:hidden;margin-bottom:12px">${parts.map(p => `<i style="width:${p[1] / tot * 100}%;background:${p[2]}"></i>`).join("")}</div>` +
-        parts.map(p => `<div class="row" style="margin-bottom:4px"><span><b style="color:${p[2]}">■</b> ${p[0]}</span><span>${r(p[1] / tot * 100)}% · ${r(p[3])} g/day</span></div>`).join("")
+    updateAutomaticCalories();
+
+    $("#nombre").oninput = event => {
+        const foodName = event.target.value.trim().toLowerCase();
+        const savedFood = state.foods.find(food => food.nombre.toLowerCase() === foodName);
+
+        if (!savedFood) {
+            return;
+        }
+
+        $("#p100").value = savedFood.p100;
+        $("#c100").value = savedFood.c100;
+        $("#f100").value = savedFood.f100;
+        $("#k100").value = savedFood.k100 || "";
+        updateAutomaticCalories();
+    };
+
+    $("#add").onclick = saveMealFromForm;
+    if ($("#cx")) {
+        $("#cx").onclick = () => {
+            editingMealId = null;
+            renderApp();
+        };
+    }
 }
 
-function renderAjustes() {
-    const g = S.goals, f = [["kcal", "Calories (kcal)"], ["p", "Protein (g)"], ["c", "Carbs (g)"], ["f", "Fat (g)"]];
-    $("#metas").innerHTML = f.map(([k, l]) => `<div><label for="m_${k}">${l}</label><input id="m_${k}" type="number" min="0" value="${g[k]}"></div>`).join("");
-    $("#gm").onclick = () => { f.forEach(([k]) => S.goals[k] = +$("#m_" + k).value || 0); save(); renderAll(); $("#ok").textContent = "Saved."; setTimeout(() => $("#ok").textContent = "", 2000) };
-    $("#peso").value = S.bmi.weight;
-    $("#altura").value = S.bmi.height;
-    const updateBmi = () => {
-        S.bmi.weight = $("#peso").value;
-        S.bmi.height = $("#altura").value;
-        save();
+function saveMealFromForm() {
+    const nameInput = $("#nombre");
+    const name = nameInput.value.trim();
+    const amount = Number($("#g").value);
+
+    if (!name || !(amount > 0)) {
+        nameInput.focus();
+        return;
+    }
+
+    const mealData = {
+        tipo: $("#tipo").value,
+        nombre: name,
+        g: amount,
+        p100: Number($("#p100").value) || 0,
+        c100: Number($("#c100").value) || 0,
+        f100: Number($("#f100").value) || 0,
+        k100: Number($("#k100").value) || 0
+    };
+    const savedFood = {
+        nombre: name,
+        p100: mealData.p100,
+        c100: mealData.c100,
+        f100: mealData.f100,
+        k100: mealData.k100
+    };
+    const savedFoodIndex = state.foods.findIndex(
+        food => food.nombre.toLowerCase() === name.toLowerCase()
+    );
+
+    if (savedFoodIndex >= 0) {
+        state.foods[savedFoodIndex] = savedFood;
+    } else {
+        state.foods.push(savedFood);
+    }
+
+    if (editingMealId) {
+        const existingMeal = state.meals.find(meal => meal.id === editingMealId);
+        Object.assign(existingMeal, mealData);
+        editingMealId = null;
+    } else {
+        state.meals.push({
+            id: Date.now(),
+            fecha: selectedDate,
+            ...mealData
+        });
+    }
+
+    saveState();
+    renderApp();
+}
+
+function renderMealList() {
+    const mealsForDate = state.meals.filter(meal => meal.fecha === selectedDate);
+
+    if (!mealsForDate.length) {
+        $("#lista").innerHTML =
+            '<p class="empty">No meals logged for this day yet. Add the first one above.</p>';
+        return;
+    }
+
+    const mealTypesWithEntries = MEAL_TYPES.filter(type =>
+        mealsForDate.some(meal => meal.tipo === type)
+    );
+    $("#lista").innerHTML = mealTypesWithEntries.map(type => {
+        const mealsOfType = mealsForDate.filter(meal => meal.tipo === type);
+        const mealRows = mealsOfType.map(meal => {
+            const nutrition = calculateMealNutrition(meal);
+
+            return `
+                <div class="meal">
+                    <div>
+                        <b>${escapeHtml(meal.nombre)}</b> <small>${meal.g} g</small><br>
+                        <small>${roundToInteger(nutrition.k)} kcal · P ${nutrition.p.toFixed(1)} · C ${nutrition.c.toFixed(1)} · F ${nutrition.f.toFixed(1)}</small>
+                    </div>
+                    <div>
+                        <button class="ib" data-e="${meal.id}" aria-label="Edit">Edit</button>
+                        <button class="ib" data-d="${meal.id}" aria-label="Delete">Delete</button>
+                    </div>
+                </div>`;
+        }).join("");
+
+        return `<p class="tag"><b>${type}</b></p>${mealRows}`;
+    }).join("");
+
+    $("#lista").querySelectorAll("[data-e]").forEach(button => {
+        button.onclick = () => {
+            editingMealId = Number(button.dataset.e);
+            renderMealForm();
+            $("#form").scrollIntoView({ behavior: "smooth" });
+        };
+    });
+
+    $("#lista").querySelectorAll("[data-d]").forEach(button => {
+        button.onclick = () => {
+            if (!confirm("Delete this meal?")) {
+                return;
+            }
+
+            const mealId = Number(button.dataset.d);
+            state.meals = state.meals.filter(meal => meal.id !== mealId);
+            saveState();
+            renderApp();
+        };
+    });
+}
+
+function renderWeeklyCharts() {
+    const referenceDate = new Date(selectedDate + "T12:00:00");
+    const week = [];
+
+    for (let daysAgo = 6; daysAgo >= 0; daysAgo--) {
+        const day = new Date(referenceDate);
+        day.setDate(day.getDate() - daysAgo);
+        week.push({
+            date: day,
+            totals: calculateDailyTotals(toISODate(day))
+        });
+    }
+
+    renderWeeklyCaloriesChart(week);
+    renderWeeklyMacroSummary(week);
+}
+
+function renderWeeklyCaloriesChart(week) {
+    const calorieGoal = state.goals.kcal;
+    const highestCalories = Math.max(calorieGoal, ...week.map(day => day.totals.k), 1);
+    const chartWidth = 560;
+    const chartHeight = 220;
+    const barWidth = 48;
+    const barGap = (chartWidth - barWidth * 7) / 8;
+    const weekdayInitials = ["S", "M", "T", "W", "T", "F", "S"];
+    const goalY = chartHeight - calorieGoal / highestCalories * chartHeight;
+
+    let chart = `<svg viewBox="0 0 ${chartWidth} ${chartHeight + 28}" role="img" aria-label="Calories for the last 7 days">`;
+    chart += `<line x1="0" x2="${chartWidth}" y1="${goalY}" y2="${goalY}" stroke="var(--mu)" stroke-dasharray="4 4"/>`;
+    chart += `<text x="${chartWidth}" y="${goalY - 4}" text-anchor="end" font-size="11" fill="var(--mu)">goal ${calorieGoal}</text>`;
+
+    week.forEach((day, index) => {
+        const calories = day.totals.k;
+        const barHeight = calories / highestCalories * chartHeight;
+        const x = barGap + index * (barWidth + barGap);
+        const barColor = calories > calorieGoal * 1.1 ? "var(--f)" : "var(--ok)";
+
+        chart += `<rect x="${x}" y="${chartHeight - barHeight}" width="${barWidth}" height="${barHeight}" rx="5" fill="${barColor}"/>`;
+        if (calories) {
+            chart += `<text x="${x + barWidth / 2}" y="${chartHeight - barHeight - 5}" text-anchor="middle" font-size="12" fill="var(--tx)">${roundToInteger(calories)}</text>`;
+        }
+        chart += `<text x="${x + barWidth / 2}" y="${chartHeight + 18}" text-anchor="middle" font-size="12" fill="var(--mu)">${weekdayInitials[day.date.getDay()]} ${day.date.getDate()}</text>`;
+    });
+
+    $("#chCal").innerHTML = chart + "</svg>";
+}
+
+function renderWeeklyMacroSummary(week) {
+    const daysWithMeals = week.filter(day => day.totals.k > 0);
+    const numberOfDays = daysWithMeals.length || 1;
+    const averageFor = nutrient => daysWithMeals.reduce(
+        (total, day) => total + day.totals[nutrient],
+        0
+    ) / numberOfDays;
+
+    $("#prom").textContent = daysWithMeals.length
+        ? `Average over ${daysWithMeals.length} day(s) with entries: ${roundToInteger(averageFor("k"))} kcal per day.`
+        : "No entries in these 7 days.";
+
+    const proteinCalories = averageFor("p") * 4;
+    const carbohydrateCalories = averageFor("c") * 4;
+    const fatCalories = averageFor("f") * 9;
+    const totalMacroCalories = proteinCalories + carbohydrateCalories + fatCalories;
+
+    if (!totalMacroCalories) {
+        $("#chMac").innerHTML = '<p class="empty">No data yet.</p>';
+        return;
+    }
+
+    const macros = [
+        ["Protein", proteinCalories, "var(--p)", averageFor("p")],
+        ["Carbs", carbohydrateCalories, "var(--c)", averageFor("c")],
+        ["Fat", fatCalories, "var(--f)", averageFor("f")]
+    ];
+    const chart = `<div style="display:flex;height:22px;border-radius:99px;overflow:hidden;margin-bottom:12px">` +
+        macros.map(([, calories, color]) =>
+            `<i style="width:${calories / totalMacroCalories * 100}%;background:${color}"></i>`
+        ).join("") +
+        "</div>";
+    const details = macros.map(([name, calories, color, grams]) =>
+        `<div class="row" style="margin-bottom:4px">` +
+        `<span><b style="color:${color}">■</b> ${name}</span>` +
+        `<span>${roundToInteger(calories / totalMacroCalories * 100)}% · ${roundToInteger(grams)} g/day</span></div>`
+    ).join("");
+
+    $("#chMac").innerHTML = chart + details;
+}
+
+function renderSettings() {
+    const goalFields = [
+        ["kcal", "Calories (kcal)"],
+        ["p", "Protein (g)"],
+        ["c", "Carbs (g)"],
+        ["f", "Fat (g)"]
+    ];
+
+    $("#metas").innerHTML = goalFields.map(([key, label]) =>
+        `<div><label for="m_${key}">${label}</label><input id="m_${key}" type="number" min="0" value="${state.goals[key]}"></div>`
+    ).join("");
+
+    $("#gm").onclick = () => {
+        goalFields.forEach(([key]) => {
+            state.goals[key] = Number($("#m_" + key).value) || 0;
+        });
+        saveState();
+        renderApp();
+        $("#ok").textContent = "Saved.";
+        setTimeout(() => $("#ok").textContent = "", 2000);
+    };
+
+    $("#peso").value = state.bmi.weight;
+    $("#altura").value = state.bmi.height;
+    const updateBmiInputs = () => {
+        state.bmi.weight = $("#peso").value;
+        state.bmi.height = $("#altura").value;
+        saveState();
         renderBmi();
     };
-    $("#peso").oninput = updateBmi;
-    $("#altura").oninput = updateBmi;
+    $("#peso").oninput = updateBmiInputs;
+    $("#altura").oninput = updateBmiInputs;
     renderBmi();
-    $("#foods").innerHTML = S.foods.length ? S.foods.map((x, i) => `<div class="meal"><div><b>${esc(x.nombre)}</b><br><small>per 100 g: ${x.k100 ? x.k100 + " kcal · " : ""}P ${x.p100} · C ${x.c100} · F ${x.f100}</small></div><button class="ib" data-x="${i}">Delete</button></div>`).join("") : '<p class="empty">Foods you add are saved here so you can reuse them.</p>';
-    $("#foods").querySelectorAll("[data-x]").forEach(b => b.onclick = () => { S.foods.splice(+b.dataset.x, 1); save(); renderAll() })
+
+    renderSavedFoods();
+}
+
+function renderSavedFoods() {
+    if (!state.foods.length) {
+        $("#foods").innerHTML =
+            '<p class="empty">Foods you add are saved here so you can reuse them.</p>';
+        return;
+    }
+
+    $("#foods").innerHTML = state.foods.map((food, index) => `
+        <div class="meal">
+            <div>
+                <b>${escapeHtml(food.nombre)}</b><br>
+                <small>per 100 g: ${food.k100 ? food.k100 + " kcal · " : ""}P ${food.p100} · C ${food.c100} · F ${food.f100}</small>
+            </div>
+            <button class="ib" data-x="${index}">Delete</button>
+        </div>`
+    ).join("");
+
+    $("#foods").querySelectorAll("[data-x]").forEach(button => {
+        button.onclick = () => {
+            state.foods.splice(Number(button.dataset.x), 1);
+            saveState();
+            renderApp();
+        };
+    });
 }
 
 function renderBmi() {
-    const weight = Number(S.bmi.weight), height = Number(S.bmi.height) / 100;
-    const figure = $("#imcSilueta"), result = $("#imcResultado");
+    const weight = Number(state.bmi.weight);
+    const heightInMeters = Number(state.bmi.height) / 100;
+    const figure = $("#imcSilueta");
+    const result = $("#imcResultado");
+
     figure.setAttribute("class", "imc-figure");
     result.textContent = "";
-    if (!(weight > 0 && height > 0 && Number.isFinite(weight) && Number.isFinite(height))) return;
-    const bmi = weight / (height * height);
-    const category = bmi < 18.5
-        ? ["imc-low", "Underweight"]
-        : bmi < 25
-            ? ["imc-healthy", "Healthy range"]
-            : ["imc-high", "High BMI"];
+
+    if (!(weight > 0 && heightInMeters > 0) ||
+        !Number.isFinite(weight) || !Number.isFinite(heightInMeters)) {
+        return;
+    }
+
+    const bmi = weight / (heightInMeters * heightInMeters);
+    let category;
+
+    if (bmi < 18.5) {
+        category = ["imc-low", "Underweight"];
+    } else if (bmi < 25) {
+        category = ["imc-healthy", "Healthy range"];
+    } else {
+        category = ["imc-high", "High BMI"];
+    }
+
     figure.classList.add(category[0]);
     result.textContent = `BMI: ${bmi.toFixed(1)} · ${category[1]}`;
 }
 
 function calculatePlan(planning) {
-    const weight = Number(planning.weight), height = Number(planning.height), age = Number(planning.age);
-    const activity = ACTIVITY_LEVELS[planning.activity], goal = PLANNING_GOALS[planning.goal];
+    const weight = Number(planning.weight);
+    const height = Number(planning.height);
+    const age = Number(planning.age);
+    const activityMultiplier = ACTIVITY_LEVELS[planning.activity];
+    const goal = PLANNING_GOALS[planning.goal];
+
     if (!(weight > 0 && height > 0 && age >= 18 && age <= 120) ||
         !Number.isFinite(weight) || !Number.isFinite(height) || !Number.isFinite(age) ||
-        (planning.sex !== "male" && planning.sex !== "female") || !activity || !goal) return null;
-    const bmr = 10 * weight + 6.25 * height - 5 * age + (planning.sex === "male" ? 5 : -161);
-    const calories = Math.round(bmr * activity + goal.adjustment);
-    if (!(calories > 0) || !Number.isFinite(calories)) return null;
+        (planning.sex !== "male" && planning.sex !== "female") ||
+        !activityMultiplier || !goal) {
+        return null;
+    }
+
+    const sexAdjustment = planning.sex === "male" ? 5 : -161;
+    const basalMetabolicRate = 10 * weight + 6.25 * height - 5 * age + sexAdjustment;
+    const calories = Math.round(basalMetabolicRate * activityMultiplier + goal.adjustment);
+
+    if (!(calories > 0) || !Number.isFinite(calories)) {
+        return null;
+    }
+
     const [proteinPercent, fatPercent, carbsPercent] = goal.macros;
+
     return {
         kcal: calories,
         p: Math.round(calories * proteinPercent / 100 / 4),
@@ -175,10 +548,14 @@ function calculatePlan(planning) {
 }
 
 function renderPlanningResult() {
-    const result = S.planning.result;
+    const result = state.planning.result;
     $("#planningResults").classList.toggle("hide", !result);
     $("#applyPlan").disabled = !result;
-    if (!result) return;
+
+    if (!result) {
+        return;
+    }
+
     $("#planSummary").innerHTML =
         `<div class="row"><b>Calories</b><span>${result.kcal} kcal</span></div>` +
         `<div class="row"><span>Protein (${result.proteinPercent}%)</span><span>${result.p} g</span></div>` +
@@ -187,61 +564,112 @@ function renderPlanningResult() {
 }
 
 function renderPlanning() {
-    if (S.planning.result) S.planning.result = calculatePlan(S.planning);
-    const fields = [
-        ["planWeight", "weight"], ["planHeight", "height"], ["planAge", "age"],
-        ["planSex", "sex"], ["planActivity", "activity"], ["planGoal", "goal"]
+    if (state.planning.result) {
+        state.planning.result = calculatePlan(state.planning);
+    }
+
+    const planningFields = [
+        ["planWeight", "weight"],
+        ["planHeight", "height"],
+        ["planAge", "age"],
+        ["planSex", "sex"],
+        ["planActivity", "activity"],
+        ["planGoal", "goal"]
     ];
-    fields.forEach(([id, key]) => {
-        const input = $("#" + id);
-        input.value = S.planning[key];
+
+    planningFields.forEach(([elementId, property]) => {
+        const input = $("#" + elementId);
+        input.value = state.planning[property];
         input.oninput = () => {
-            S.planning[key] = input.value;
-            S.planning.result = null;
+            state.planning[property] = input.value;
+            state.planning.result = null;
             $("#planError").textContent = "";
             $("#planApplyStatus").textContent = "";
-            save();
+            saveState();
             renderPlanningResult();
         };
     });
+
     $("#planningForm").onsubmit = event => {
         event.preventDefault();
-        S.planning.result = calculatePlan(S.planning);
-        if (!S.planning.result) {
+        state.planning.result = calculatePlan(state.planning);
+
+        if (!state.planning.result) {
             $("#planError").textContent = "Enter valid adult details to calculate a plan.";
             renderPlanningResult();
             return;
         }
+
         $("#planError").textContent = "";
         $("#planApplyStatus").textContent = "";
-        save();
+        saveState();
         renderPlanningResult();
     };
+
     $("#applyPlan").onclick = () => {
-        if (!S.planning.result) return;
-        S.goals = {
-            kcal: S.planning.result.kcal,
-            p: S.planning.result.p,
-            c: S.planning.result.c,
-            f: S.planning.result.f
+        if (!state.planning.result) {
+            return;
+        }
+
+        state.goals = {
+            kcal: state.planning.result.kcal,
+            p: state.planning.result.p,
+            c: state.planning.result.c,
+            f: state.planning.result.f
         };
-        save();
-        renderAll();
+        saveState();
+        renderApp();
         $("#planApplyStatus").textContent = "Applied to Daily goals.";
     };
+
     renderPlanningResult();
 }
 
-function renderAll() {
-    $("#fecha").value = fecha; $("#dl").innerHTML = S.foods.map(f => `<option value="${esc(f.nombre)}">`).join("");
-    renderResumen(); renderForm(); renderLista(); renderSemana(); renderAjustes(); renderPlanning()
+function renderApp() {
+    $("#fecha").value = selectedDate;
+    $("#dl").innerHTML = state.foods.map(food =>
+        `<option value="${escapeHtml(food.nombre)}">`
+    ).join("");
+
+    renderDailySummary();
+    renderMealForm();
+    renderMealList();
+    renderWeeklyCharts();
+    renderSettings();
+    renderPlanning();
 }
 
-function shift(n) { const d = new Date(fecha + "T12:00:00"); d.setDate(d.getDate() + n); fecha = iso(d); editId = null; renderAll() }
-$("#prev").onclick = () => shift(-1); $("#next").onclick = () => shift(1);
-$("#fecha").onchange = e => { if (e.target.value) { fecha = e.target.value; editId = null; renderAll() } };
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
-    document.querySelectorAll("nav button").forEach(x => x.setAttribute("aria-selected", x === b));
-    ["hoy", "sem", "aj", "plan"].forEach(id => $("#" + id).classList.toggle("hide", id !== b.dataset.t))
+function changeSelectedDate(daysToShift) {
+    const date = new Date(selectedDate + "T12:00:00");
+    date.setDate(date.getDate() + daysToShift);
+    selectedDate = toISODate(date);
+    editingMealId = null;
+    renderApp();
+}
+
+$("#prev").onclick = () => changeSelectedDate(-1);
+$("#next").onclick = () => changeSelectedDate(1);
+$("#fecha").onchange = event => {
+    if (!event.target.value) {
+        return;
+    }
+
+    selectedDate = event.target.value;
+    editingMealId = null;
+    renderApp();
+};
+
+document.querySelectorAll("nav button").forEach(button => {
+    button.onclick = () => {
+        document.querySelectorAll("nav button").forEach(tab => {
+            tab.setAttribute("aria-selected", tab === button);
+        });
+
+        ["hoy", "sem", "aj", "plan"].forEach(sectionId => {
+            $("#" + sectionId).classList.toggle("hide", sectionId !== button.dataset.t);
+        });
+    };
 });
-load(); renderAll();
+
+loadState();
+renderApp();
