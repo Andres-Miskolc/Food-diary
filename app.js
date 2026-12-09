@@ -682,6 +682,10 @@ $("#fecha").onchange = event => {
 };
 
 $("#waterForm").onsubmit = addWater;
+$("#waterGlass").onclick = () => {
+    $("#waterAmount").value = "250";
+    $("#waterForm").requestSubmit();
+};
 
 document.querySelectorAll("nav button").forEach(button => {
     button.onclick = () => {
