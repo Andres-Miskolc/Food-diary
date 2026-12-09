@@ -38,6 +38,22 @@
                     <h2>Meals of the day</h2>
                     <div id="lista"></div>
                 </div>
+
+                <div class="card">
+                    <h2>Water tracker</h2>
+                    <p id="waterTotal" class="pre" aria-live="polite"></p>
+                    <form id="waterForm">
+                        <div class="g">
+                            <div>
+                                <label for="waterAmount">Amount (ml)</label>
+                                <input id="waterAmount" type="number" min="1" step="1" required>
+                            </div>
+                            <div style="align-self:end">
+                                <button class="btn" type="submit">Add water</button>
+                            </div>
+                        </div>
+                    </form>
+                </div>
             </section>
 
             <section id="sem" class="hide">

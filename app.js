@@ -18,6 +18,7 @@ const PLANNING_GOALS = {
 let state = {
     meals: [],
     foods: [],
+    water: {},
     goals: { kcal: 2000, p: 120, c: 230, f: 65 },
     bmi: { weight: "", height: "" },
     planning: {
@@ -51,6 +52,7 @@ function loadState() {
             goal: "",
             result: null
         }, state.planning || {});
+        state.water = Object.assign({}, state.water || {});
     } catch (error) {
         console.error("Could not load saved food diary data.", error);
     }
@@ -330,6 +332,25 @@ function renderMealList() {
             renderApp();
         };
     });
+}
+
+function renderWaterTracker() {
+    const total = Number(state.water[selectedDate]) || 0;
+    $("#waterTotal").textContent = `Water consumed: ${total} ml`;
+}
+
+function addWater(event) {
+    event.preventDefault();
+
+    const amount = Number($("#waterAmount").value);
+    if (!(amount > 0) || !Number.isInteger(amount)) {
+        return;
+    }
+
+    state.water[selectedDate] = (Number(state.water[selectedDate]) || 0) + amount;
+    saveState();
+    $("#waterAmount").value = "";
+    renderWaterTracker();
 }
 
 function renderWeeklyCharts() {
@@ -634,6 +655,7 @@ function renderApp() {
     renderDailySummary();
     renderMealForm();
     renderMealList();
+    renderWaterTracker();
     renderWeeklyCharts();
     renderSettings();
     renderPlanning();
@@ -658,6 +680,8 @@ $("#fecha").onchange = event => {
     editingMealId = null;
     renderApp();
 };
+
+$("#waterForm").onsubmit = addWater;
 
 document.querySelectorAll("nav button").forEach(button => {
     button.onclick = () => {
