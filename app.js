@@ -19,6 +19,7 @@ let state = {
     meals: [],
     foods: [],
     water: {},
+    habits: [],
     goals: { kcal: 2000, p: 120, c: 230, f: 65 },
     bmi: { weight: "", height: "" },
     planning: {
@@ -53,6 +54,7 @@ function loadState() {
             result: null
         }, state.planning || {});
         state.water = Object.assign({}, state.water || {});
+        state.habits = Array.isArray(state.habits) ? state.habits : [];
     } catch (error) {
         console.error("Could not load saved food diary data.", error);
     }
@@ -351,6 +353,78 @@ function addWater(event) {
     saveState();
     $("#waterAmount").value = "";
     renderWaterTracker();
+}
+
+function renderHabits() {
+    if (!state.habits.length) {
+        $("#habitList").innerHTML = '<p class="empty">No personal habits added yet.</p>';
+        return;
+    }
+
+    $("#habitList").innerHTML = state.habits.map(habit => `
+        <div class="habit-row">
+            <label class="habit-label">
+                <input type="checkbox" data-habit-toggle="${habit.id}"
+                    ${habit.completedDates.includes(selectedDate) ? "checked" : ""}>
+                <span>${escapeHtml(habit.name)}</span>
+            </label>
+            <button class="ib" data-habit-delete="${habit.id}"
+                aria-label="Delete ${escapeHtml(habit.name)}">Delete</button>
+        </div>`
+    ).join("");
+
+    $("#habitList").querySelectorAll("[data-habit-toggle]").forEach(input => {
+        input.onchange = () => {
+            const habit = state.habits.find(item => item.id === Number(input.dataset.habitToggle));
+            if (!habit) {
+                return;
+            }
+
+            if (input.checked) {
+                if (!habit.completedDates.includes(selectedDate)) {
+                    habit.completedDates.push(selectedDate);
+                }
+            } else {
+                habit.completedDates = habit.completedDates.filter(date => date !== selectedDate);
+            }
+
+            saveState();
+            renderHabits();
+        };
+    });
+
+    $("#habitList").querySelectorAll("[data-habit-delete]").forEach(button => {
+        button.onclick = () => {
+            if (!confirm("Delete this habit?")) {
+                return;
+            }
+
+            const habitId = Number(button.dataset.habitDelete);
+            state.habits = state.habits.filter(habit => habit.id !== habitId);
+            saveState();
+            renderHabits();
+        };
+    });
+}
+
+function addHabit(event) {
+    event.preventDefault();
+
+    const nameInput = $("#habitName");
+    const name = nameInput.value.trim();
+    if (!name) {
+        nameInput.focus();
+        return;
+    }
+
+    state.habits.push({
+        id: Date.now(),
+        name,
+        completedDates: []
+    });
+    saveState();
+    nameInput.value = "";
+    renderHabits();
 }
 
 function renderWeeklyCharts() {
@@ -656,6 +730,7 @@ function renderApp() {
     renderMealForm();
     renderMealList();
     renderWaterTracker();
+    renderHabits();
     renderWeeklyCharts();
     renderSettings();
     renderPlanning();
@@ -686,6 +761,7 @@ $("#waterGlass").onclick = () => {
     $("#waterAmount").value = "250";
     $("#waterForm").requestSubmit();
 };
+$("#habitForm").onsubmit = addHabit;
 
 document.querySelectorAll("nav button").forEach(button => {
     button.onclick = () => {
